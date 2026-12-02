@@ -100,7 +100,7 @@
 </head>
 <body>
 <main id="msg"><div class="loading"><div class="spin" aria-hidden="true"></div><div id="opening">Opening TH Planner…</div><div class="mute" id="slow"></div></div></main>
-<p class="mute" id="lbuild" style="position:fixed;bottom:calc(6px + env(safe-area-inset-bottom,0px));left:0;right:0;text-align:center;font-size:11px;opacity:.6;margin:0">launcher build 20</p>
+<p class="mute" id="lbuild" style="position:fixed;bottom:calc(6px + env(safe-area-inset-bottom,0px));left:0;right:0;text-align:center;font-size:11px;opacity:.6;margin:0">launcher build 21</p>
 <script>
   // ===== The two planner links (both end in /exec) =====
   // The planner, with school sign-in (Planning team deployment):
@@ -110,7 +110,7 @@
 
   // Self-update: home-screen apps can hold on to an old copy of this page. Check GitHub for a newer
   // launcher build; if there is one, refresh the saved copy and reload once.
-  var LAUNCHER_BUILD = 20;
+  var LAUNCHER_BUILD = 21;
   try {
     fetch(location.pathname, { cache: "reload" }).then(function (r) { return r.text(); }).then(function (t) {
       var m = /var LAUNCHER_BUILD = (\d+)/.exec(t);
@@ -120,6 +120,43 @@
       }
     }).catch(function () {});
   } catch (e) {}
+
+  // ===== Launcher build 21: two ways to download from the planner =====
+  // First the usual way (fetch). Some browsers block that between two sites: OBS's built-in browser
+  // has since its late-2026 update ("Failed to fetch"). Then the planner's answer comes in as a script
+  // instead (the planner wraps it when the address ends in &cb=, planner build 103). Once a browser
+  // has needed the script way, it keeps using it. The planner page gets this same function (thLoad)
+  // for its 5-minute refreshes, 1-pagers and saved copy. Phones and computers keep using fetch.
+  function thLoad(url, json, done) {
+    var viaScript = function () {
+      var name = "thCb" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var s = document.createElement("script"), over = false;
+      var end = function (err, v) {
+        if (over) return;
+        over = true; clearTimeout(timer);
+        try { delete window[name]; } catch (e) { window[name] = undefined; }
+        if (s.parentNode) s.parentNode.removeChild(s);
+        done(err, v);
+      };
+      var timer = setTimeout(function () { var e = new Error("the planner took too long to answer"); e.net = 1; end(e); }, 30000);
+      window[name] = function (v) { end(null, v); };
+      s.onerror = function () { var e = new Error("couldn\u2019t reach the planner"); e.net = 1; end(e); };
+      s.src = url + (url.indexOf("?") < 0 ? "?" : "&") + "cb=" + name;
+      (document.head || document.documentElement).appendChild(s);
+    };
+    var via = !!window.thViaScript;
+    try { via = via || sessionStorage.getItem("thViaScript") === "1"; } catch (e) {}
+    if (via) return viaScript();
+    fetch(url, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) { var e = new Error("the planner answered with error " + r.status); e.http = 1; throw e; }
+      return json ? r.json() : r.text();
+    }).then(function (v) { done(null, v); }, function (err) {
+      if (!(err instanceof TypeError)) return done(err);   // an answer came back, just not a usable one
+      window.thViaScript = true;                          // blocked ("Failed to fetch"): use the script way
+      try { sessionStorage.setItem("thViaScript", "1"); } catch (e) {}
+      viaScript();
+    });
+  }
 
   var q = new URLSearchParams(location.search);
   var setup = q.has("setup"), display = q.has("display"), key = q.get("team") || "", bus = q.get("bus") || "";
@@ -268,13 +305,13 @@
         '<link rel="apple-touch-icon" href="' + icon + '">' +
         '<link rel="icon" type="image/png" href="https://mkab-alt.github.io/schedule/monarch2.png">' +
         '<meta name="theme-color" content="#03244d">' +
-        '<script>window.thPlannerHost={url:' + js(PUBLIC_URL) + ',team:' + js(key) + ',bus:' + js(bus) + ',cacheKey:' + js(CACHE_KEY) +
+        '<script>' + thLoad.toString() + '\nwindow.thPlannerHost={url:' + js(PUBLIC_URL) + ',team:' + js(key) + ',bus:' + js(bus) + ',cacheKey:' + js(CACHE_KEY) +
           ',fromCache:' + (fromCache ? 'true' : 'false') + ',page:' + js(PUBLIC_URL + "?format=html" + extra) + ',' +
-          'data:function(cb){fetch(this.url+"?format=json"+(this.team?"&team="+encodeURIComponent(this.team):"")+(this.bus?"&bus="+encodeURIComponent(this.bus):""),{cache:"no-store"})' +
-            '.then(function(r){return r.json()}).then(cb).catch(function(){cb(null)})},' +
-          'onePager:function(id,cb){fetch(this.url+"?format=json&team="+encodeURIComponent(this.team)+"&onepager="+encodeURIComponent(id)).then(function(r){return r.json()})' +
-            '.then(function(d){cb(d&&d.error||null,d)}).catch(function(){cb("couldn\\u2019t reach the planner")})},' +
-          'savePage:function(){var k=this.cacheKey;fetch(this.page).then(function(r){return r.ok?r.text():""}).then(function(h){if(/TH Planner/.test(h))try{localStorage.setItem(k,h)}catch(e){}}).catch(function(){})}' +
+          'data:function(cb){thLoad(this.url+"?format=json"+(this.team?"&team="+encodeURIComponent(this.team):"")+(this.bus?"&bus="+encodeURIComponent(this.bus):""),true,' +
+            'function(e,d){cb(e?null:d)})},' +
+          'onePager:function(id,cb){thLoad(this.url+"?format=json&team="+encodeURIComponent(this.team)+"&onepager="+encodeURIComponent(id),true,' +
+            'function(e,d){if(e)cb("couldn\\u2019t reach the planner");else cb(d&&d.error||null,d)})},' +
+          'savePage:function(){var k=this.cacheKey;thLoad(this.page,false,function(e,h){if(!e&&/TH Planner/.test(h))try{localStorage.setItem(k,h)}catch(x){}})}' +
         '};' + (embedded ? 'window.EMBEDDED=true;' : '') + '<\/script>';
       html = html.replace("<head>", "<head>" + head);
       // Replace this page with the planner. (Wait until this page has finished loading: before that,
@@ -297,12 +334,25 @@
     if (cached) setTimeout(useSaved, 5000);
     // Still loading after 12 seconds (and no saved copy)? Say so, with a way to try again
     setTimeout(function () { var sl = document.getElementById("slow"); if (!shown && sl && !sl.innerHTML) sl.innerHTML = 'Still working on it\u2026 <a href="' + location.href + '">Try again</a>'; }, 12000);
-    fetch(PUBLIC_URL + "?format=html" + extra)
-      .then(function (r) {
-        if (!r.ok) throw new Error("the planner answered with error " + r.status);
-        return r.text();
-      })
-      .then(function (html) {
+    // Last resort (build 21), for signs and team phones: if neither way gets through, open the planner's own
+    // Google page. It has Google's notice bar at the top, but it opens and keeps itself current (planner
+    // build 103). Not for the drivers' app, which only opens through this launcher.
+    var EXEC_URL = PUBLIC_URL + "?public=1" + (key ? "&team=" + encodeURIComponent(key) : "") + (rest ? "&" + rest : "");
+    var failed = function (err) {
+      if (settled || useSaved()) return;
+      var sl = document.getElementById("slow");
+      if (err && err.net && !bus && navigator.onLine !== false) {
+        settled = true;
+        if (sl) sl.textContent = "Opening the planner another way\u2026";
+        setTimeout(function () { location.replace(EXEC_URL); }, 1500);
+        return;
+      }
+      if (sl) sl.innerHTML = 'Couldn\u2019t load ' + appName + ' (' + String(err && err.message || err).replace(/</g, "&lt;") +
+        '). <a href="' + location.href + '">Try again</a>';
+    };
+    thLoad(PUBLIC_URL + "?format=html" + extra, false, function (err, html) {
+      try {
+        if (err) throw err;
         if (settled) return;   // the saved copy is already showing (it refreshes itself)
         if (!/TH Planner/.test(html)) {
           var t = (/<title>([^<]*)/i.exec(html) || [])[1] || html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 80);
@@ -312,13 +362,8 @@
         settled = true;
         try { localStorage.setItem(CACHE_KEY, html); } catch (e) {}
         show(html, false);
-      })
-      .catch(function (err) {
-        if (settled || useSaved()) return;
-        var sl = document.getElementById("slow");
-        if (sl) sl.innerHTML = 'Couldn\u2019t load ' + appName + ' (' + String(err && err.message || err).replace(/</g, "&lt;") +
-          '). <a href="' + location.href + '">Try again</a>';
-      });
+      } catch (e) { failed(e); }
+    });
   }
 </script>
 </body>
